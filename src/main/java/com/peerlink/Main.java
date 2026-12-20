@@ -1,6 +1,7 @@
 package com.peerlink;
 
 import com.peerlink.chat.Message;
+import com.peerlink.network.PeerDiscovery;
 import com.peerlink.network.PeerServer;
 import javafx.application.Application;
 import javafx.application.Platform;
@@ -18,11 +19,15 @@ import java.util.Map;
 public class Main extends Application {
 
     private PeerServer server;
+    private PeerDiscovery discovery;
 
     private final ObservableList<String> onlinePeers = FXCollections.observableArrayList();
     private final ListView<String> contactList = new ListView<>(onlinePeers);
 
-    /** Per-contact chat history, kept in memory for the lifetime of the window. */
+    private final ObservableList<PeerDiscovery.DiscoveredPeer> discoveredPeers =
+            FXCollections.observableArrayList();
+    private ListView<PeerDiscovery.DiscoveredPeer> discoveredList;
+
     private final Map<String, StringBuilder> histories = new HashMap<>();
 
     private TextArea chatArea;
@@ -39,6 +44,7 @@ public class Main extends Application {
 
         Button startButton = new Button("Start listening");
         Button disconnectAllButton = new Button("Disconnect All");
+        Button discoverButton = new Button("Start discovery");
 
         TextField peerHostField = new TextField("127.0.0.1");
         peerHostField.setPromptText("Peer host");
@@ -67,6 +73,25 @@ public class Main extends Application {
             renderActiveHistory();
         });
 
+        discoveredList = new ListView<>(discoveredPeers);
+        discoveredList.setPrefHeight(120);
+        discoveredList.setPlaceholder(new Label("No peers discovered"));
+        discoveredList.setCellFactory(lv -> new ListCell<>() {
+            @Override
+            protected void updateItem(PeerDiscovery.DiscoveredPeer p, boolean empty) {
+                super.updateItem(p, empty);
+                setText(empty || p == null ? null
+                        : p.username() + " @ " + p.host() + ":" + p.tcpPort());
+            }
+        });
+        discoveredList.setOnMouseClicked(ev -> {
+            PeerDiscovery.DiscoveredPeer p = discoveredList.getSelectionModel().getSelectedItem();
+            if (p == null) return;
+            peerHostField.setText(p.host());
+            peerPortField.setText(String.valueOf(p.tcpPort()));
+            status.setText("Filled connection fields for " + p.username());
+        });
+
         startButton.setOnAction(e -> {
             try {
                 String myName = usernameField.getText().trim();
@@ -80,6 +105,35 @@ public class Main extends Application {
                 status.setText("Listening on " + port + " as " + myName);
             } catch (Exception ex) {
                 status.setText("Error: " + ex.getMessage());
+            }
+        });
+
+        discoverButton.setOnAction(e -> {
+            try {
+                if (discovery != null) {
+                    status.setText("Discovery already running");
+                    return;
+                }
+                String myName = usernameField.getText().trim();
+                if (myName.isEmpty()) {
+                    status.setText("Enter a username first");
+                    return;
+                }
+                int tcpPort = Integer.parseInt(localPortField.getText().trim());
+                discovery = new PeerDiscovery(
+                        PeerDiscovery.DEFAULT_DISCOVERY_PORT,
+                        tcpPort,
+                        myName,
+                        (key, peer) -> Platform.runLater(() -> {
+                            if (discoveredPeers.stream().noneMatch(x ->
+                                    x.host().equals(peer.host()) && x.tcpPort() == peer.tcpPort())) {
+                                discoveredPeers.add(peer);
+                            }
+                        }));
+                discovery.start();
+                status.setText("Discovery running on UDP " + PeerDiscovery.DEFAULT_DISCOVERY_PORT);
+            } catch (Exception ex) {
+                status.setText("Discovery error: " + ex.getMessage());
             }
         });
 
@@ -139,7 +193,7 @@ public class Main extends Application {
         });
 
         HBox topBar = new HBox(8,
-                usernameField, localPortField, startButton, disconnectAllButton);
+                usernameField, localPortField, startButton, disconnectAllButton, discoverButton);
         topBar.setPadding(new Insets(4));
 
         HBox connectBar = new HBox(8,
@@ -154,6 +208,8 @@ public class Main extends Application {
                 topBar,
                 new Label("Connect"),
                 connectBar,
+                new Label("Discovered on LAN"),
+                discoveredList,
                 status,
                 new Separator(),
                 new Label("Contacts / Chat"),
@@ -164,11 +220,10 @@ public class Main extends Application {
         root.setPadding(new Insets(12));
 
         stage.setTitle("PeerLink");
-        stage.setScene(new Scene(root, 750, 650));
+        stage.setScene(new Scene(root, 750, 780));
         stage.show();
     }
 
-    /** Append a line to the in-memory history for a peer, and show it if that peer is active. */
     private void appendToHistory(String peer, String line) {
         histories.computeIfAbsent(peer, k -> new StringBuilder()).append(line);
         if (peer.equals(activePeer) && chatArea != null) {
@@ -176,7 +231,6 @@ public class Main extends Application {
         }
     }
 
-    /** Rebuild the TextArea from the selected peer's stored history. */
     private void renderActiveHistory() {
         if (chatArea == null) return;
         chatArea.clear();
@@ -188,10 +242,8 @@ public class Main extends Application {
     }
 
     private void onInboundMessage(Message m) {
-        Platform.runLater(() -> {
-            // Message goes into the sender's history; shown immediately only if that peer is active.
-            appendToHistory(m.sender(), m.sender() + ": " + m.body() + "\n");
-        });
+        Platform.runLater(() ->
+                appendToHistory(m.sender(), m.sender() + ": " + m.body() + "\n"));
     }
 
     private void onPeerStatusChange(String peerName, boolean online) {
@@ -204,8 +256,6 @@ public class Main extends Application {
             } else {
                 onlinePeers.remove(peerName);
                 if (peerName.equals(activePeer)) {
-                    // Keep the peer selected so you can still read the history;
-                    // just note that they went offline.
                     appendToHistory(peerName, "--- " + peerName + " went offline ---\n");
                 }
             }
@@ -215,6 +265,7 @@ public class Main extends Application {
     @Override
     public void stop() {
         if (server != null) server.close();
+        if (discovery != null) discovery.close();
     }
 
     public static void main(String[] args) {
