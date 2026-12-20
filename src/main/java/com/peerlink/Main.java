@@ -2,31 +2,31 @@ package com.peerlink;
 
 import com.peerlink.chat.Message;
 import com.peerlink.network.PeerServer;
-
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
 import javafx.scene.Scene;
-import javafx.scene.control.Button;
-import javafx.scene.control.Label;
-import javafx.scene.control.ListView;
-import javafx.scene.control.Separator;
-import javafx.scene.control.TextArea;
-import javafx.scene.control.TextField;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.VBox;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
 import javafx.stage.Stage;
+
+import java.util.HashMap;
+import java.util.Map;
 
 public class Main extends Application {
 
     private PeerServer server;
+
     private final ObservableList<String> onlinePeers = FXCollections.observableArrayList();
     private final ListView<String> contactList = new ListView<>(onlinePeers);
+
+    /** Per-contact chat history, kept in memory for the lifetime of the window. */
+    private final Map<String, StringBuilder> histories = new HashMap<>();
+
     private TextArea chatArea;
-    private String activePeer = null; // currently selected contact
+    private String activePeer = null;
 
     @Override
     public void start(Stage stage) {
@@ -60,15 +60,11 @@ public class Main extends Application {
         messageField.setPromptText("Message");
         Button sendButton = new Button("Send");
 
-        // Contact list: click to select active conversation
         contactList.setPrefWidth(160);
         contactList.setPlaceholder(new Label("No peers online"));
         contactList.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, newVal) -> {
             activePeer = newVal;
-            chatArea.clear();
-            chatArea.appendText(newVal == null
-                    ? ""
-                    : "--- Chatting with " + newVal + " ---\n");
+            renderActiveHistory();
         });
 
         startButton.setOnAction(e -> {
@@ -121,7 +117,7 @@ public class Main extends Application {
             Message m = new Message(Message.Type.TEXT, user, body);
             boolean sent = server.sendTo(activePeer, m);
             if (sent) {
-                chatArea.appendText(user + ": " + body + "\n");
+                appendToHistory(activePeer, user + ": " + body + "\n");
             } else {
                 status.setText("Peer " + activePeer + " disconnected");
             }
@@ -172,14 +168,29 @@ public class Main extends Application {
         stage.show();
     }
 
+    /** Append a line to the in-memory history for a peer, and show it if that peer is active. */
+    private void appendToHistory(String peer, String line) {
+        histories.computeIfAbsent(peer, k -> new StringBuilder()).append(line);
+        if (peer.equals(activePeer) && chatArea != null) {
+            chatArea.appendText(line);
+        }
+    }
+
+    /** Rebuild the TextArea from the selected peer's stored history. */
+    private void renderActiveHistory() {
+        if (chatArea == null) return;
+        chatArea.clear();
+        if (activePeer == null) return;
+        StringBuilder sb = histories.get(activePeer);
+        if (sb != null) {
+            chatArea.appendText(sb.toString());
+        }
+    }
+
     private void onInboundMessage(Message m) {
         Platform.runLater(() -> {
-            if (activePeer != null && m.sender().equals(activePeer)) {
-                chatArea.appendText(m.sender() + ": " + m.body() + "\n");
-            } else {
-                // If message came from non-active peer, append with prefix so you don't miss it
-                chatArea.appendText("[from " + m.sender() + "] " + m.body() + "\n");
-            }
+            // Message goes into the sender's history; shown immediately only if that peer is active.
+            appendToHistory(m.sender(), m.sender() + ": " + m.body() + "\n");
         });
     }
 
@@ -187,15 +198,15 @@ public class Main extends Application {
         Platform.runLater(() -> {
             if (online) {
                 if (!onlinePeers.contains(peerName)) onlinePeers.add(peerName);
-                // Auto-select if none selected
                 if (activePeer == null) {
                     contactList.getSelectionModel().select(peerName);
                 }
             } else {
                 onlinePeers.remove(peerName);
                 if (peerName.equals(activePeer)) {
-                    activePeer = null;
-                    chatArea.appendText("--- " + peerName + " went offline ---\n");
+                    // Keep the peer selected so you can still read the history;
+                    // just note that they went offline.
+                    appendToHistory(peerName, "--- " + peerName + " went offline ---\n");
                 }
             }
         });
