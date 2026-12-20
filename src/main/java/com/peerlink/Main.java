@@ -1,22 +1,209 @@
 package com.peerlink;
 
+import com.peerlink.chat.Message;
+import com.peerlink.network.PeerServer;
+
 import javafx.application.Application;
+import javafx.application.Platform;
+import javafx.collections.FXCollections;
+import javafx.collections.ObservableList;
+import javafx.geometry.Insets;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
 import javafx.scene.control.Label;
-import javafx.scene.layout.StackPane;
+import javafx.scene.control.ListView;
+import javafx.scene.control.Separator;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 
 public class Main extends Application {
 
+    private PeerServer server;
+    private final ObservableList<String> onlinePeers = FXCollections.observableArrayList();
+    private final ListView<String> contactList = new ListView<>(onlinePeers);
+    private TextArea chatArea;
+    private String activePeer = null; // currently selected contact
+
     @Override
     public void start(Stage stage) {
-        Label label = new Label("PeerLink — stage 1: skeleton");
-        StackPane root = new StackPane(label);
 
-        Scene scene = new Scene(root, 400, 300);
+        TextField usernameField = new TextField();
+        usernameField.setPromptText("Your username");
+
+        TextField localPortField = new TextField("50000");
+        localPortField.setPromptText("Local port");
+
+        Button startButton = new Button("Start listening");
+        Button disconnectAllButton = new Button("Disconnect All");
+
+        TextField peerHostField = new TextField("127.0.0.1");
+        peerHostField.setPromptText("Peer host");
+
+        TextField peerPortField = new TextField("50001");
+        peerPortField.setPromptText("Peer port");
+
+        Button connectButton = new Button("Connect to peer");
+        Button killSwitchButton = new Button("Disconnect active");
+
+        Label status = new Label("Not started");
+
+        chatArea = new TextArea();
+        chatArea.setEditable(false);
+        chatArea.setWrapText(true);
+        chatArea.setPrefHeight(350);
+
+        TextField messageField = new TextField();
+        messageField.setPromptText("Message");
+        Button sendButton = new Button("Send");
+
+        // Contact list: click to select active conversation
+        contactList.setPrefWidth(160);
+        contactList.setPlaceholder(new Label("No peers online"));
+        contactList.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, newVal) -> {
+            activePeer = newVal;
+            chatArea.clear();
+            chatArea.appendText(newVal == null
+                    ? ""
+                    : "--- Chatting with " + newVal + " ---\n");
+        });
+
+        startButton.setOnAction(e -> {
+            try {
+                String myName = usernameField.getText().trim();
+                if (myName.isEmpty()) {
+                    status.setText("Enter a username first");
+                    return;
+                }
+                int port = Integer.parseInt(localPortField.getText().trim());
+                server = new PeerServer(port, myName, this::onInboundMessage, this::onPeerStatusChange);
+                server.start();
+                status.setText("Listening on " + port + " as " + myName);
+            } catch (Exception ex) {
+                status.setText("Error: " + ex.getMessage());
+            }
+        });
+
+        connectButton.setOnAction(e -> {
+            try {
+                if (server == null) {
+                    status.setText("Start listening first");
+                    return;
+                }
+                String myName = usernameField.getText().trim();
+                if (myName.isEmpty()) {
+                    status.setText("Enter a username first");
+                    return;
+                }
+                String host = peerHostField.getText().trim();
+                int port = Integer.parseInt(peerPortField.getText().trim());
+                server.connect(host, port, myName);
+                status.setText("Connected out to " + host + ":" + port);
+            } catch (Exception ex) {
+                status.setText("Connect failed: " + ex.getMessage());
+            }
+        });
+
+        sendButton.setOnAction(e -> {
+            if (server == null) return;
+            if (activePeer == null) {
+                status.setText("Select a contact first");
+                return;
+            }
+            String body = messageField.getText();
+            String user = usernameField.getText().isBlank()
+                    ? "anon" : usernameField.getText().trim();
+            if (body.isBlank()) return;
+
+            Message m = new Message(Message.Type.TEXT, user, body);
+            boolean sent = server.sendTo(activePeer, m);
+            if (sent) {
+                chatArea.appendText(user + ": " + body + "\n");
+            } else {
+                status.setText("Peer " + activePeer + " disconnected");
+            }
+            messageField.clear();
+        });
+
+        killSwitchButton.setOnAction(e -> {
+            if (server != null && activePeer != null) {
+                server.disconnectPeer(activePeer);
+                status.setText("Disconnected from " + activePeer);
+            }
+        });
+
+        disconnectAllButton.setOnAction(e -> {
+            if (server != null) {
+                server.disconnectAll();
+                status.setText("Disconnected from all peers");
+            }
+        });
+
+        HBox topBar = new HBox(8,
+                usernameField, localPortField, startButton, disconnectAllButton);
+        topBar.setPadding(new Insets(4));
+
+        HBox connectBar = new HBox(8,
+                peerHostField, peerPortField, connectButton, killSwitchButton);
+        connectBar.setPadding(new Insets(4));
+
+        HBox chatSplit = new HBox(8, contactList, chatArea);
+        HBox.setHgrow(chatArea, Priority.ALWAYS);
+
+        VBox root = new VBox(8,
+                new Label("Identity & Server"),
+                topBar,
+                new Label("Connect"),
+                connectBar,
+                status,
+                new Separator(),
+                new Label("Contacts / Chat"),
+                chatSplit,
+                messageField,
+                sendButton
+        );
+        root.setPadding(new Insets(12));
+
         stage.setTitle("PeerLink");
-        stage.setScene(scene);
+        stage.setScene(new Scene(root, 750, 650));
         stage.show();
+    }
+
+    private void onInboundMessage(Message m) {
+        Platform.runLater(() -> {
+            if (activePeer != null && m.sender().equals(activePeer)) {
+                chatArea.appendText(m.sender() + ": " + m.body() + "\n");
+            } else {
+                // If message came from non-active peer, append with prefix so you don't miss it
+                chatArea.appendText("[from " + m.sender() + "] " + m.body() + "\n");
+            }
+        });
+    }
+
+    private void onPeerStatusChange(String peerName, boolean online) {
+        Platform.runLater(() -> {
+            if (online) {
+                if (!onlinePeers.contains(peerName)) onlinePeers.add(peerName);
+                // Auto-select if none selected
+                if (activePeer == null) {
+                    contactList.getSelectionModel().select(peerName);
+                }
+            } else {
+                onlinePeers.remove(peerName);
+                if (peerName.equals(activePeer)) {
+                    activePeer = null;
+                    chatArea.appendText("--- " + peerName + " went offline ---\n");
+                }
+            }
+        });
+    }
+
+    @Override
+    public void stop() {
+        if (server != null) server.close();
     }
 
     public static void main(String[] args) {
