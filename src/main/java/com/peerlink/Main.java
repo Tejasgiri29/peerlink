@@ -1,5 +1,6 @@
 package com.peerlink;
 
+import com.peerlink.chat.ChatStore;
 import com.peerlink.chat.Message;
 import com.peerlink.network.PeerDiscovery;
 import com.peerlink.network.PeerServer;
@@ -13,6 +14,9 @@ import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.stage.Stage;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -20,6 +24,7 @@ public class Main extends Application {
 
     private PeerServer server;
     private PeerDiscovery discovery;
+    private ChatStore store;
 
     private final ObservableList<String> onlinePeers = FXCollections.observableArrayList();
     private final ListView<String> contactList = new ListView<>(onlinePeers);
@@ -35,6 +40,16 @@ public class Main extends Application {
 
     @Override
     public void start(Stage stage) {
+
+        // Open chat history store
+        try {
+            Path dir = Paths.get(System.getProperty("user.home"), ".peerlink");
+            Files.createDirectories(dir);
+            store = new ChatStore(dir.resolve("chat.db"));
+            loadHistoryFromStore();
+        } catch (Exception ex) {
+            System.err.println("[store] failed to open history: " + ex.getMessage());
+        }
 
         TextField usernameField = new TextField();
         usernameField.setPromptText("Your username");
@@ -171,7 +186,9 @@ public class Main extends Application {
             Message m = new Message(Message.Type.TEXT, user, body);
             boolean sent = server.sendTo(activePeer, m);
             if (sent) {
-                appendToHistory(activePeer, user + ": " + body + "\n");
+                String line = user + ": " + body + "\n";
+                appendToHistory(activePeer, line);
+                persist(activePeer, user, body);
             } else {
                 status.setText("Peer " + activePeer + " disconnected");
             }
@@ -224,6 +241,30 @@ public class Main extends Application {
         stage.show();
     }
 
+    private void loadHistoryFromStore() {
+        if (store == null) return;
+        try {
+            for (String peer : store.knownPeers()) {
+                StringBuilder sb = new StringBuilder();
+                for (ChatStore.StoredMessage m : store.forPeer(peer)) {
+                    sb.append(m.sender()).append(": ").append(m.body()).append("\n");
+                }
+                if (sb.length() > 0) histories.put(peer, sb);
+            }
+        } catch (Exception ex) {
+            System.err.println("[store] load failed: " + ex.getMessage());
+        }
+    }
+
+    private void persist(String peer, String sender, String body) {
+        if (store == null) return;
+        try {
+            store.append(peer, sender, body);
+        } catch (Exception ex) {
+            System.err.println("[store] append failed: " + ex.getMessage());
+        }
+    }
+
     private void appendToHistory(String peer, String line) {
         histories.computeIfAbsent(peer, k -> new StringBuilder()).append(line);
         if (peer.equals(activePeer) && chatArea != null) {
@@ -242,8 +283,10 @@ public class Main extends Application {
     }
 
     private void onInboundMessage(Message m) {
-        Platform.runLater(() ->
-                appendToHistory(m.sender(), m.sender() + ": " + m.body() + "\n"));
+        Platform.runLater(() -> {
+            appendToHistory(m.sender(), m.sender() + ": " + m.body() + "\n");
+            persist(m.sender(), m.sender(), m.body());
+        });
     }
 
     private void onPeerStatusChange(String peerName, boolean online) {
@@ -266,6 +309,9 @@ public class Main extends Application {
     public void stop() {
         if (server != null) server.close();
         if (discovery != null) discovery.close();
+        if (store != null) {
+            try { store.close(); } catch (Exception ignored) {}
+        }
     }
 
     public static void main(String[] args) {
