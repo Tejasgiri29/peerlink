@@ -1,24 +1,36 @@
 package com.peerlink;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.HashMap;
+import java.util.Map;
+
 import com.peerlink.chat.ChatStore;
 import com.peerlink.chat.Message;
 import com.peerlink.network.PeerDiscovery;
 import com.peerlink.network.PeerServer;
+
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
 import javafx.scene.Scene;
-import javafx.scene.control.*;
-import javafx.scene.layout.*;
+import javafx.scene.control.Alert;
+import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.Label;
+import javafx.scene.control.ListCell;
+import javafx.scene.control.ListView;
+import javafx.scene.control.Separator;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
-
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.HashMap;
-import java.util.Map;
 
 public class Main extends Application {
 
@@ -115,7 +127,7 @@ public class Main extends Application {
                     return;
                 }
                 int port = Integer.parseInt(localPortField.getText().trim());
-                server = new PeerServer(port, myName, this::onInboundMessage, this::onPeerStatusChange);
+                server = new PeerServer(port, myName, this::onInboundMessage, this::onPeerStatusChange, this::onIncomingRequest);
                 server.start();
                 status.setText("Listening on " + port + " as " + myName);
             } catch (Exception ex) {
@@ -317,4 +329,20 @@ public class Main extends Application {
     public static void main(String[] args) {
         launch(args);
     }
+
+    private void onIncomingRequest(PeerServer.ConnectionRequest req) {
+    Platform.runLater(() -> {
+        Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
+        alert.setTitle("Connection request");
+        alert.setHeaderText(req.fromPeer() + " wants to chat with you");
+        alert.setContentText("Accept this connection?");
+        ButtonType accept = new ButtonType("Accept", ButtonBar.ButtonData.YES);
+        ButtonType decline = new ButtonType("Decline", ButtonBar.ButtonData.NO);
+        alert.getButtonTypes().setAll(accept, decline);
+        alert.showAndWait().ifPresent(bt -> {
+            if (bt == accept) req.accept();
+            else req.decline();
+        });
+    });
+}
 }

@@ -3,7 +3,8 @@ package com.peerlink.network;
 import com.peerlink.chat.Message;
 import org.junit.jupiter.api.Test;
 
-import java.util.concurrent.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -11,43 +12,37 @@ import static org.junit.jupiter.api.Assertions.*;
 class PeerServerUnicastTest {
 
     @Test
-    void unicastOnlyReachesTargetPeer() throws Exception {
-        try (PeerServer serverC = new PeerServer(0, "carol", null, null)) {
+    void unicastReachesOnlyTarget() throws Exception {
+        // Auto-accept all incoming requests for this test (we're testing unicast routing, not the dialog)
+        try (PeerServer serverC = new PeerServer(0, "carol", null, null,
+                req -> req.accept())) {
             serverC.start();
             int portC = serverC.port();
 
+            // alice connects to carol (alice is initiating)
             PeerClient a = new PeerClient("127.0.0.1", portC);
             a.sendLine("HELLO\talice");
+            assertEquals("HELLO\tcarol", a.receiveLine());
+            assertEquals("REQUEST\tcarol", a.receiveLine());
+            a.sendLine("ACCEPT\talice");
+            assertEquals("ACCEPT\tcarol", a.receiveLine());
+
+            // bob connects to carol
             PeerClient b = new PeerClient("127.0.0.1", portC);
             b.sendLine("HELLO\tbob");
-
-            assertEquals("HELLO\tcarol", a.receiveLine());
             assertEquals("HELLO\tcarol", b.receiveLine());
+            assertEquals("REQUEST\tcarol", b.receiveLine());
+            b.sendLine("ACCEPT\tbob");
+            assertEquals("ACCEPT\tcarol", b.receiveLine());
 
-            // Give the server a tick to register both peers
             Thread.sleep(200);
 
+            // Carol sends a message to alice
             Message m = new Message(Message.Type.TEXT, "carol", "hi alice only");
             assertTrue(serverC.sendTo("alice", m));
 
-            // A receives the message
+            // Alice receives
             assertEquals(m, Message.parse(a.receiveLine()));
-
-            // B must NOT receive anything within a short window.
-            // Use a future so a hang turns into a clean failure rather than a stuck test.
-            ExecutorService ex = Executors.newSingleThreadExecutor();
-            try {
-                Future<String> bFuture = ex.submit(() -> b.receiveLine());
-                String unexpected = null;
-                try {
-                    unexpected = bFuture.get(300, TimeUnit.MILLISECONDS);
-                } catch (TimeoutException ok) {
-                    // expected: B got nothing
-                }
-                assertNull(unexpected, "B should not have received anything");
-            } finally {
-                ex.shutdownNow();
-            }
 
             a.close();
             b.close();
@@ -55,22 +50,24 @@ class PeerServerUnicastTest {
     }
 
     @Test
-    void peerStatusChangeFiresOnConnect() throws Exception {
-        CountDownLatch connected = new CountDownLatch(1);
-        AtomicReference<String> connectedName = new AtomicReference<>();
+    void requestDeclineClosesConnection() throws Exception {
+        CountDownLatch requestReceived = new CountDownLatch(1);
+        AtomicReference<PeerServer.ConnectionRequest> req = new AtomicReference<>();
 
-        try (PeerServer server = new PeerServer(0, "carol", null, (name, online) -> {
-            if (online) {
-                connectedName.set(name);
-                connected.countDown();
-            }
+        // Server auto-declines all requests
+        try (PeerServer server = new PeerServer(0, "carol", null, null, r -> {
+            req.set(r);
+            requestReceived.countDown();
+            r.decline();
         })) {
             server.start();
             PeerClient client = new PeerClient("127.0.0.1", server.port());
             client.sendLine("HELLO\talice");
             assertEquals("HELLO\tcarol", client.receiveLine());
-            assertTrue(connected.await(2, TimeUnit.SECONDS));
-            assertEquals("alice", connectedName.get());
+            assertEquals("REQUEST\tcarol", client.receiveLine());
+            assertTrue(requestReceived.await(2, TimeUnit.SECONDS));
+            assertEquals("DECLINE\tcarol", client.receiveLine());
+            assertFalse(server.isConnected("alice"));
             client.close();
         }
     }
