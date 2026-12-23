@@ -331,18 +331,23 @@ public class Main extends Application {
     }
 
     private void onIncomingRequest(PeerServer.ConnectionRequest req) {
-    Platform.runLater(() -> {
-        Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
-        alert.setTitle("Connection request");
-        alert.setHeaderText(req.fromPeer() + " wants to chat with you");
-        alert.setContentText("Accept this connection?");
-        ButtonType accept = new ButtonType("Accept", ButtonBar.ButtonData.YES);
-        ButtonType decline = new ButtonType("Decline", ButtonBar.ButtonData.NO);
-        alert.getButtonTypes().setAll(accept, decline);
-        alert.showAndWait().ifPresent(bt -> {
-            if (bt == accept) req.accept();
-            else req.decline();
+        Platform.runLater(() -> {
+            Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
+            alert.setTitle("Connection request");
+            alert.setHeaderText(req.fromPeer() + " wants to chat with you");
+            alert.setContentText(
+                "Fingerprint: " + req.fingerprint() + "\n\n" +
+                "Confirm this matches the fingerprint shown on " + req.fromPeer() + "'s screen\n" +
+                "(out-of-band, e.g. in person or over a phone call), then click Accept.\n\n" +
+                "If it doesn't match, click Decline — someone may be intercepting the connection."
+            );
+            ButtonType accept = new ButtonType("Accept", ButtonBar.ButtonData.YES);
+            ButtonType decline = new ButtonType("Decline", ButtonBar.ButtonData.NO);
+            alert.getButtonTypes().setAll(accept, decline);
+            alert.showAndWait().ifPresent(bt -> {
+                if (bt == accept) req.accept();
+                else req.decline();
+            });
         });
-    });
-}
+    }
 }
