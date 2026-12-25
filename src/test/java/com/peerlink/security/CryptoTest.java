@@ -68,4 +68,16 @@ class CryptoTest {
         String ct = e1.encrypt("hi");
         assertThrows(Exception.class, () -> e2.decrypt(ct));
     }
-}
+
+    @Test
+    void bothSidesSeeSameFingerprintAfterEcdh() throws Exception {
+        KeyExchange a = new KeyExchange();
+        KeyExchange b = new KeyExchange();
+        a.deriveKey(b.publicKeyBase64());
+        b.deriveKey(a.publicKeyBase64());
+        String fpFromA = a.fingerprint(b.publicKeyBase64());
+        String fpFromB = b.fingerprint(a.publicKeyBase64());
+        assertEquals(fpFromA, fpFromB);
+        assertTrue(fpFromA.matches("[0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4}"));
+    }}
+

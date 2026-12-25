@@ -46,6 +46,8 @@ public class Main extends Application {
     private ListView<PeerDiscovery.DiscoveredPeer> discoveredList;
 
     private final Map<String, StringBuilder> histories = new HashMap<>();
+    private final Map<String, String> fingerprints = new HashMap<>();
+    private final java.util.Set<String> promptedAsAcceptor = new java.util.HashSet<>();
 
     private TextArea chatArea;
     private String activePeer = null;
@@ -93,8 +95,20 @@ public class Main extends Application {
         messageField.setPromptText("Message");
         Button sendButton = new Button("Send");
 
-        contactList.setPrefWidth(160);
+        contactList.setPrefWidth(220);
         contactList.setPlaceholder(new Label("No peers online"));
+        contactList.setCellFactory(lv -> new ListCell<>() {
+            @Override
+            protected void updateItem(String p, boolean empty) {
+                super.updateItem(p, empty);
+                if (empty || p == null) {
+                    setText(null);
+                } else {
+                    String fp = fingerprints.get(p);
+                    setText(fp == null ? p : p + " [LOCK] " + fp);
+                }
+            }
+        });
         contactList.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, newVal) -> {
             activePeer = newVal;
             renderActiveHistory();
@@ -127,7 +141,7 @@ public class Main extends Application {
                     return;
                 }
                 int port = Integer.parseInt(localPortField.getText().trim());
-                server = new PeerServer(port, myName, this::onInboundMessage, this::onPeerStatusChange, this::onIncomingRequest);
+                server = new PeerServer(port, myName, this::onInboundMessage, this::onPeerStatusChange, this::onIncomingRequest, this::onActivated);
                 server.start();
                 status.setText("Listening on " + port + " as " + myName);
             } catch (Exception ex) {
@@ -301,6 +315,26 @@ public class Main extends Application {
         });
     }
 
+    private void onActivated(String peerName, String fingerprint) {
+        Platform.runLater(() -> {
+            fingerprints.put(peerName, fingerprint);
+            contactList.refresh();
+            if (promptedAsAcceptor.contains(peerName)) {
+                return;
+            }
+            Alert alert = new Alert(Alert.AlertType.INFORMATION);
+            alert.setTitle("Connection secured");
+            alert.setHeaderText("Connected to " + peerName + " - encryption active");
+            alert.setContentText(
+                "Fingerprint: " + fingerprint + "\n\n" +
+                "Compare this with the fingerprint shown on " + peerName + "'s screen.\n" +
+                "If both match, you are talking directly to " + peerName + ".\n" +
+                "If they differ, someone may be intercepting the connection."
+            );
+            alert.showAndWait();
+        });
+    }
+
     private void onPeerStatusChange(String peerName, boolean online) {
         Platform.runLater(() -> {
             if (online) {
@@ -332,6 +366,7 @@ public class Main extends Application {
 
     private void onIncomingRequest(PeerServer.ConnectionRequest req) {
         Platform.runLater(() -> {
+            promptedAsAcceptor.add(req.fromPeer());
             Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
             alert.setTitle("Connection request");
             alert.setHeaderText(req.fromPeer() + " wants to chat with you");
@@ -339,7 +374,7 @@ public class Main extends Application {
                 "Fingerprint: " + req.fingerprint() + "\n\n" +
                 "Confirm this matches the fingerprint shown on " + req.fromPeer() + "'s screen\n" +
                 "(out-of-band, e.g. in person or over a phone call), then click Accept.\n\n" +
-                "If it doesn't match, click Decline — someone may be intercepting the connection."
+                "If it doesn't match, click Decline ??? someone may be intercepting the connection."
             );
             ButtonType accept = new ButtonType("Accept", ButtonBar.ButtonData.YES);
             ButtonType decline = new ButtonType("Decline", ButtonBar.ButtonData.NO);
@@ -351,3 +386,4 @@ public class Main extends Application {
         });
     }
 }
+

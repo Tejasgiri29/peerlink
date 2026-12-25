@@ -43,6 +43,8 @@ public final class PeerServer implements AutoCloseable {
     private final Consumer<Message> onMessage;
     private final BiConsumer<String, Boolean> onPeerStatusChange;
     private final Consumer<ConnectionRequest> onIncomingRequest;
+    /** Called on BOTH sides once a connection is ACTIVE. Args: (peerName, fingerprint). */
+    private final BiConsumer<String, String> onActivated;
     private volatile boolean running = true;
 
     public static final class ConnectionRequest {
@@ -71,11 +73,20 @@ public final class PeerServer implements AutoCloseable {
                       Consumer<Message> onMessage,
                       BiConsumer<String, Boolean> onPeerStatusChange,
                       Consumer<ConnectionRequest> onIncomingRequest) throws IOException {
+        this(port, myUsername, onMessage, onPeerStatusChange, onIncomingRequest, null);
+    }
+
+    public PeerServer(int port, String myUsername,
+                      Consumer<Message> onMessage,
+                      BiConsumer<String, Boolean> onPeerStatusChange,
+                      Consumer<ConnectionRequest> onIncomingRequest,
+                      BiConsumer<String, String> onActivated) throws IOException {
         this.serverSocket = new ServerSocket(port);
         this.myUsername = myUsername;
         this.onMessage = onMessage;
         this.onPeerStatusChange = onPeerStatusChange;
         this.onIncomingRequest = onIncomingRequest;
+        this.onActivated = onActivated;
     }
 
     public int port() { return serverSocket.getLocalPort(); }
@@ -243,6 +254,7 @@ public final class PeerServer implements AutoCloseable {
             // 4. Both accepted ? activate
             states.put(peerName, State.ACTIVE);
             if (onPeerStatusChange != null) onPeerStatusChange.accept(peerName, true);
+            if (onActivated != null) onActivated.accept(peerName, fingerprint);
 
             // 5. Read encrypted messages forever
             String line;
@@ -307,3 +319,5 @@ public final class PeerServer implements AutoCloseable {
         readers.clear();
     }
 }
+
+
